@@ -1,13 +1,15 @@
 {
   "name": "x-growth-video-studio",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k \"node server/index.js\" \"vite\"",
     "dev:client": "vite",
     "dev:server": "node server/index.js",
     "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "start": "node server/index.js"
   },
   "dependencies": {
@@ -26,6 +28,7 @@
     "concurrently": "^9.1.2",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
-    "vite": "^6.3.5"
+    "vite": "^6.3.5",
+    "vitest": "^4.1.4"
   }
 }

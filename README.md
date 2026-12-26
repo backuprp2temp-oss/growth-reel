@@ -1,39 +1,51 @@
 # GrowthReel — X Growth Video Studio
 
-Generate cinematic, 1080p animated X (Twitter) growth videos from any `@username` — complete with glowing follower curve, dynamic camera zoom/pan, floating tilted X post cards, rolling counters, synced Web Audio motion SFX, a Polaroid recap collage finale, and one-click **MP4 (H.264)** / **WebM** export.
+Turn any X account's growth trajectory, top posts, X Data Archive (`tweets.js`), or X Analytics CSV into a crisp 1080p/720p (30fps or 60fps) animated motion video with synced sound effects and a Polaroid recap finale.
 
 ## Features
 
-- **Real live X data fetching** (no API key required):
-  - Parallel multi-source lookup via FxTwitter v2 (`/2/profile`, `/2/profile/{handle}/media`, `/2/profile/{handle}/articles`, cached `id:{userId}`) and VxTwitter fallback.
-  - Deep pagination (`count=100`, up to 18 pages / 45s budget) with live Server-Sent Events (SSE) progress streaming (`0%–100%`).
-  - Fetches real display name, avatar, verified badge, live follower count, post text, dates, views, likes, reposts, video durations, `X Article` titles/badges, and proxied HD media.
-- **Free full-year X Archive (`tweets.js`) & CSV import**:
-  - Parse `tweets.js` (multi-part supported), `account.js`, and `follower.js` locally in the browser for full-year coverage even on hyper-active accounts.
-  - Automatically enriches the top 8 winning post IDs with live X views & HD media via `POST /api/enrich-posts`.
-  - Optional X Analytics CSV upload for exact daily follower counts & total annual impressions.
-- **Studio Editor & Export**:
-  - Interactive live preview canvas (`16:9` landscape & `9:16` vertical) with milestone scrubber markers.
-  - Edit stats, swap/add real fetched posts, paste any X post URL to autofill, upload custom screenshots/avatars, pick color themes (Emerald, Sky, Gold, Rose), adjust length (`18s`/`25s`/`33s`) and resolution (`1080p`/`720p`).
-  - Export **WebM** directly in-browser or universal **H.264 MP4** via local FFmpeg (`/api/transcode-mp4`).
+- **Live X Lookup (SSE streaming):** Resilient parallel lookup via FxTwitter v2 + VxTwitter with cancelable progress streaming.
+- **Private Local X Archive & CSV Import:** Parse `tweets.js` / `tweets-part*.js`, `account.js`, `follower.js`, and X Analytics CSV entirely in the browser with year picker and self-thread preservation.
+- **Offline Sample Reel:** Preview and customize the entire studio immediately without network access.
+- **7 Distinct Themes & 3 Card Styles:** Emerald, Electric Sky, Solar Gold, Crimson, Violet Dusk, Midnight Monochrome, and Paper Light — paired with Light X, Dark X, or Glass cards and Dots / Grid / Clean / Grain textures.
+- **Multi-Aspect Export:** `16:9`, `9:16` (with preview-only Reels/TikTok safe-zone guide), `1:1`, and `4:5`.
+- **Deterministic FFmpeg Export:** Streams exact canvas frames + `OfflineAudioContext` rendered PCM WAV audio into local FFmpeg for zero dropped frames (even when the tab is backgrounded), H.264 `yuv420p` MP4 with `+faststart`, and instant PNG Cover downloads.
+- **Studio UX:** Neutral dark charcoal editor chrome, interactive milestone timeline, collapsible drag-sortable post accordions, keyboard shortcuts (`Space`, `←/→`, `R`, `M`, `Ctrl+Z` / `Ctrl+Shift+Z`), Undo/Redo, `IndexedDB` autosave, and `.growthreel.json` save/load.
 
-## Getting Started
+## Quickstart
 
 ```bash
 npm install
 npm run dev
 ```
 
-- Frontend dev server: `http://localhost:5173`
-- Backend API server: `http://localhost:3001`
+Open `http://localhost:5173` (API runs on `http://127.0.0.1:3001`).
 
-### Production build & serve
+### Optional Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `3001` | Backend HTTP port |
+| `HOST` | `127.0.0.1` | Bind address (set `0.0.0.0` only behind a reverse proxy/container) |
+| `ALLOWED_ORIGINS` | localhost `5173` & `3001` | Comma-separated CORS origin allowlist |
+
+### FFmpeg
+
+Install `ffmpeg` on `PATH` to enable deterministic H.264 MP4 / VP9 WebM rendering. If FFmpeg is absent, export automatically falls back to browser `MediaRecorder` WebM.
+
+## Architecture
+
+- `server/` — Modular Express 5 API (`config.js`, `utils/{cache,security,text}.js`, `services/{xClient,ffmpeg}.js`, `routes/{health,media,profile,posts,export}.js`).
+- `shared/handle.mjs` — Shared username and filename sanitization used by both Node and Vite.
+- `src/lib/video/` — Split rendering engine (`dimensions`, `timeline`, `imageCache`, `canvasUtils`, `drawBackground`, `drawCurve`, `drawHud`, `drawFallbackArt`, `drawPostCard`, `drawCollage`, `renderer`).
+- `src/components/editor/` — Modular inspector drawer (`PostsTab`, `MilestoneCard`, `PostPicker`, `ProfileTab`, `StyleTab`, `DataTab`).
+
+## Scripts
 
 ```bash
-npm run build
-npm start
+npm run dev         # Start server + Vite dev client
+npm run build       # Build frontend to dist/
+npm run typecheck   # TypeScript check (tsc --noEmit)
+npm run test        # Run Vitest unit tests
+npm start           # Serve production dist/ + API
 ```
-
-Open `http://localhost:3001`.
-
-> **Note:** FFmpeg is optional; when installed on `PATH`, MP4 exports are automatically transcoded to H.264 (`yuv420p`) with AAC audio.

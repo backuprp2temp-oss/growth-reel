@@ -1,5 +1,5 @@
 import { RealXPost } from '../types';
-import { clamp } from './format';
+import { clamp, decodeHtmlEntities } from './format';
 
 export interface ParsedArchiveResult {
   username?: string;
@@ -8,17 +8,14 @@ export interface ParsedArchiveResult {
   yearsAvailable: number[];
   selectedYear: number;
   totalTweetsInYear: number;
-  /** Top 8–10 real original posts spread across every month of selectedYear */
+  /** Top 8 real original posts spread across the selected year */
   selectedPosts: RealXPost[];
-  /** Top 30 ranked real posts for the "Pick Real" drawer */
+  /** Top 32 ranked real posts for the Post Picker */
   availablePosts: RealXPost[];
   dateRangeLabel: string;
   rawTweetIds: string[];
 }
 
-/**
- * Strips X archive JS assignment wrapper: `window.YTD.tweets.part0 = [...]`
- */
 function parseYtdJsArray(rawText: string): unknown[] | null {
   const trimmed = rawText.trim();
   const eqIdx = trimmed.indexOf('=');
@@ -35,14 +32,21 @@ function parseYtdJsArray(rawText: string): unknown[] | null {
   }
 }
 
-export function extractAccountFromJs(rawText: string): { username?: string; displayName?: string } | null {
+export function extractAccountFromJs(
+  rawText: string
+): { username?: string; displayName?: string; accountId?: string } | null {
   const arr = parseYtdJsArray(rawText);
   if (!arr || !arr[0] || typeof arr[0] !== 'object') return null;
-  const acct = (arr[0] as { account?: { username?: string; accountDisplayName?: string } }).account;
+  const acct = (
+    arr[0] as {
+      account?: { username?: string; accountDisplayName?: string; accountId?: string };
+    }
+  ).account;
   if (!acct) return null;
   return {
     username: acct.username || undefined,
     displayName: acct.accountDisplayName || undefined,
+    accountId: acct.accountId || undefined,
   };
 }
 
@@ -61,6 +65,7 @@ interface RawArchiveTweet {
   reply_count?: string | number;
   in_reply_to_status_id_str?: string;
   in_reply_to_user_id_str?: string;
+  in_reply_to_screen_name?: string;
   views?: { count?: string | number } | number;
   entities?: {
     media?: Array<{ media_url_https?: string; type?: string }>;
@@ -70,13 +75,38 @@ interface RawArchiveTweet {
   };
 }
 
+export function scoreArchivePost(p: RealXPost): number {
+  return (
+    p.views * 0.05 +
+    p.likes * 10 +
+    p.retweets * 24 +
+    p.bookmarks * 14 +
+    (p.mediaType !== 'none' ? 12 : 0)
+  );
+}
+
+/**
+ * Helper to place real archive posts cleanly across a 0..1 curve timeline.
+ */
+export function computeArchiveProgress(posts: RealXPost[], index: number): number {
+  if (posts.length <= 1) return 0.5;
+  const minTs = posts[0].timestamp;
+  const maxTs = posts[posts.length - 1].timestamp;
+  const spanMs = Math.max(1, maxTs - minTs);
+  const rawPos = (posts[index].timestamp - minTs) / spanMs;
+  const evenPos = index / (posts.length - 1);
+  return clamp(0.055 + (rawPos * 0.55 + evenPos * 0.45) * 0.865, 0.055, 0.92);
+}
+
 export function parseTweetsArchiveFiles(
   fileTexts: string[],
   targetYear?: number,
-  usernameHint = 'creator'
+  usernameHint = 'creator',
+  accountUserId?: string
 ): ParsedArchiveResult | null {
   const seen = new Map<string, RealXPost>();
   const yearCounts = new Map<number, number>();
+  const hintLower = usernameHint.toLowerCase();
 
   for (const raw of fileTexts) {
     const arr = parseYtdJsArray(raw);
@@ -99,20 +129,31 @@ export function parseTweetsArchiveFiles(
       const yr = dateObj.getFullYear();
       yearCounts.set(yr, (yearCounts.get(yr) || 0) + 1);
 
-      const isReply = Boolean(t.in_reply_to_status_id_str || rawText.trim().startsWith('@'));
+      // Preserve self-threads (author replying to themselves)
+      const replyToName = (t.in_reply_to_screen_name || '').toLowerCase();
+      const replyToId = String(t.in_reply_to_user_id_str || '').trim();
+      const isSelfThread =
+        (Boolean(accountUserId) && replyToId === accountUserId) ||
+        (Boolean(hintLower) && hintLower !== 'creator' && replyToName === hintLower);
+
+      const isReply =
+        !isSelfThread &&
+        Boolean(t.in_reply_to_status_id_str || rawText.trim().startsWith('@'));
+
       const mediaArr = t.extended_entities?.media || t.entities?.media || [];
       const firstMedia = mediaArr[0];
       const mediaUrl = firstMedia?.media_url_https;
 
-      const cleanText = rawText.replace(/https?:\/\/t\.co\/\S+/g, '').trim();
+      const cleanText = decodeHtmlEntities(rawText)
+        .replace(/https?:\/\/t\.co\/\S+/g, '')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
+
       if (!cleanText && !mediaUrl) continue;
 
       const likes = Number(t.favorite_count || 0) || 0;
       const retweets = Number(t.retweet_count || 0) || 0;
-      const rawViews =
-        typeof t.views === 'number'
-          ? t.views
-          : Number(t.views?.count || 0) || 0;
+      const rawViews = typeof t.views === 'number' ? t.views : Number(t.views?.count || 0) || 0;
 
       if (!seen.has(id)) {
         seen.set(id, {
@@ -147,27 +188,21 @@ export function parseTweetsArchiveFiles(
 
   const yearsAvailable = Array.from(yearCounts.keys()).sort((a, b) => b - a);
   const selectedYear =
-    targetYear && yearCounts.has(targetYear)
+    targetYear && targetYear > 0 && yearCounts.has(targetYear)
       ? targetYear
-      : yearsAvailable.includes(2026)
-      ? 2026
+      : targetYear === 0
+      ? 0 // All-time mode
       : yearsAvailable[0];
 
-  const allInYear = Array.from(seen.values())
-    .filter((p) => p.year === selectedYear)
+  const allInPeriod = Array.from(seen.values())
+    .filter((p) => (selectedYear === 0 ? true : p.year === selectedYear))
     .sort((a, b) => a.timestamp - b.timestamp);
 
-  const originals = allInYear.filter((p) => !p.isReply);
-  const pool = originals.length >= 6 ? originals : allInYear;
+  const originals = allInPeriod.filter((p) => !p.isReply);
+  const pool = originals.length >= 6 ? originals : allInPeriod;
   if (pool.length === 0) return null;
 
-  // Prefer posts with media + strong real engagement
-  const score = (p: RealXPost) =>
-    p.views * 0.05 + p.likes * 10 + p.retweets * 24 + (p.mediaType !== 'none' ? 12 : 0);
-
-  const ranked = [...pool].sort((a, b) => score(b) - score(a));
-
-  // Pick up to 8 winners distributed across the FULL year's months!
+  const ranked = [...pool].sort((a, b) => scoreArchivePost(b) - scoreArchivePost(a));
   const targetCount = Math.min(8, pool.length);
   const selected: RealXPost[] = [];
   const used = new Set<string>();
@@ -181,7 +216,7 @@ export function parseTweetsArchiveFiles(
     const bEnd = b === targetCount - 1 ? maxTs + 1 : minTs + (spanMs * (b + 1)) / targetCount;
     const candidates = pool
       .filter((p) => p.timestamp >= bStart && p.timestamp < bEnd && !used.has(p.id))
-      .sort((a, b) => score(b) - score(a));
+      .sort((a, b) => scoreArchivePost(b) - scoreArchivePost(a));
     if (candidates[0]) {
       selected.push(candidates[0]);
       used.add(candidates[0].id);
@@ -204,6 +239,7 @@ export function parseTweetsArchiveFiles(
   const dateRangeLabel = `${startD.toLocaleDateString('en-US', {
     month: 'short',
     day: spanDays < 180 ? 'numeric' : undefined,
+    year: selectedYear === 0 ? '2-digit' : undefined,
   })} – ${endD.toLocaleDateString('en-US', {
     month: 'short',
     day: spanDays < 180 ? 'numeric' : undefined,
@@ -213,23 +249,10 @@ export function parseTweetsArchiveFiles(
   return {
     yearsAvailable,
     selectedYear,
-    totalTweetsInYear: allInYear.length,
+    totalTweetsInYear: allInPeriod.length,
     selectedPosts: selected,
     availablePosts: ranked.slice(0, 32),
     dateRangeLabel,
     rawTweetIds: selected.map((p) => p.id),
   };
-}
-
-/**
- * Helper to place real archive posts cleanly across a 0..1 curve timeline.
- */
-export function computeArchiveProgress(posts: RealXPost[], index: number): number {
-  if (posts.length <= 1) return 0.5;
-  const minTs = posts[0].timestamp;
-  const maxTs = posts[posts.length - 1].timestamp;
-  const spanMs = Math.max(1, maxTs - minTs);
-  const rawPos = (posts[index].timestamp - minTs) / spanMs;
-  const evenPos = index / (posts.length - 1);
-  return clamp(0.055 + (rawPos * 0.6 + evenPos * 0.4) * 0.865, 0.055, 0.92);
 }

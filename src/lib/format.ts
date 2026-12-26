@@ -19,12 +19,16 @@ export function formatCompact(value: number): string {
   return Math.round(n).toString();
 }
 
-export function formatSignedGain(current: number, start: number): { deltaText: string; pctText: string } {
+export function formatSignedGain(
+  current: number,
+  start: number
+): { deltaText: string; pctText: string; isPositive: boolean } {
   const delta = Math.round(current - start);
   const pct = start > 0 ? Math.round((delta / start) * 100) : 0;
   return {
     deltaText: `${Math.abs(delta).toLocaleString('en-US')}`,
     pctText: `${pct >= 0 ? '+' : ''}${pct}%`,
+    isPositive: delta >= 0,
   };
 }
 
@@ -63,4 +67,17 @@ export function easeOutBack(t: number): number {
 export function easeOutExpo(t: number): number {
   const x = clamp(t, 0, 1);
   return x === 1 ? 1 : 1 - Math.pow(2, -10 * x);
+}
+
+/**
+ * Decode common HTML entities in X archive or API text.
+ */
+export function decodeHtmlEntities(str = ''): string {
+  return String(str)
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/gi, "'");
 }

@@ -1,11 +1,26 @@
-export type ThemeId = 'emerald' | 'ocean' | 'gold' | 'rose';
+export type ThemeId =
+  | 'emerald'
+  | 'ocean'
+  | 'gold'
+  | 'rose'
+  | 'violet'
+  | 'mono'
+  | 'paper';
+
+export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
+export type CardStyle = 'light' | 'dark' | 'glass';
+export type BgPattern = 'dots' | 'grid' | 'clean' | 'grain';
+export type CurveStyle = 'smooth' | 'crisp';
+export type AudioPreset = 'synth' | 'minimal' | 'silent';
 
 export interface ThemePalette {
   id: ThemeId;
   name: string;
+  isLight: boolean;
   bgBase: string;
   bgCenter: string;
   dotColor: string;
+  gridColor: string;
   lineGlowOuter: string;
   lineGlowInner: string;
   lineCore: string;
@@ -15,12 +30,28 @@ export interface ThemePalette {
   badgeBorder: string;
   badgeText: string;
   cursorHalo: string;
+  cursorMid: string;
   cursorRing: string;
+  textPrimary: string;
+  textSecondary: string;
+  axisLine: string;
+  axisLabel: string;
+  vignetteColor: string;
+  connectorColor: string;
+  dotCore: string;
   swatch: string;
+  accentHex: string;
 }
 
 export type MilestoneMetricType = 'views' | 'followers';
-export type MilestoneArtType = 'chart' | 'dashboard' | 'metrics' | 'article' | 'podcast' | 'grid' | 'selfie' | 'custom';
+export type MilestoneArtType =
+  | 'quote'
+  | 'article'
+  | 'podcast'
+  | 'video'
+  | 'grid'
+  | 'spotlight'
+  | 'custom';
 
 export interface RealXPost {
   id: string;
@@ -55,6 +86,8 @@ export interface MilestonePost {
   metricSuffix: string; // e.g., "views" or "followers\nin 2 days"
   likes: number;
   retweets: number;
+  replies?: number;
+  bookmarks?: number;
   mediaBadge?: string; // e.g. "X Article", "1:08", "0:21"
   imageUrl?: string;
   artType: MilestoneArtType;
@@ -74,29 +107,41 @@ export interface VideoProjectData {
   startFollowers: number;
   endFollowers: number;
   totalViews: number;
-  totalViewsLabel: string; // e.g. "views across 84 posts" or "views in one year"
-  axisLabels: string[]; // Dynamic chronological labels matching real fetched posts
+  totalViewsLabel: string;
+  axisLabels: string[];
   dateRangeLabel: string;
   yearLabel: string;
-  subtitleLabel: string; // e.g. "followers"
-  /** Normalized 0..1 curve samples (length e.g. 160) */
+  subtitleLabel: string;
+  /** Normalized 0..1 curve samples */
   series: number[];
   milestones: MilestonePost[];
   /** Extra real fetched posts from X so users can swap/add in 1 click */
   availablePosts: RealXPost[];
-  source: 'live-timeline' | 'live-profile' | 'csv';
+  /** Available years when loaded from an X Archive */
+  archiveYears?: number[];
+  source: 'live-timeline' | 'live-profile' | 'csv' | 'archive' | 'demo';
   sourceNote: string;
 }
 
 export interface VideoConfig {
-  aspect: '16:9' | '9:16';
+  aspect: AspectRatio;
   resolution: '1080p' | '720p';
-  durationSec: 18 | 25 | 33;
+  fps: 30 | 60;
+  durationSec: 18 | 25 | 33 | 45;
   themeId: ThemeId;
+  cardStyle: CardStyle;
+  bgPattern: BgPattern;
+  curveStyle: CurveStyle;
   showRewindHook: boolean;
-  enableAudio: boolean;
-  cardTilt: boolean;
   showRecapCollage: boolean;
+  showAllMetrics: boolean;
+  showSafeZone: boolean;
+  cardTilt: boolean;
+  enableAudio: boolean;
+  audioPreset: AudioPreset;
+  audioVolume: number; // 0..1
+  outroCta: string;
+  showWatermark: boolean;
 }
 
 export interface TimelineSegment {

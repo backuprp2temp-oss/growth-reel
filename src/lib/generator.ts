@@ -80,19 +80,34 @@ export interface ApiProfileResponse {
   note: string;
 }
 
-function buildAxisLabels(posts: RealXPost[], spanDays: number): string[] {
+export function buildAxisLabels(posts: RealXPost[], spanDays: number): string[] {
   if (posts.length < 2) return MONTHS;
   const minTs = posts[0].timestamp;
   const maxTs = posts[posts.length - 1].timestamp;
   if (!Number.isFinite(minTs) || !Number.isFinite(maxTs) || maxTs <= minTs) return MONTHS;
 
-  // Show clean unique calendar months when span covers >= 180 days, otherwise evenly spaced dates
   if (spanDays >= 180) {
     const start = new Date(minTs);
     const end = new Date(maxTs);
+    const spanYears = spanDays / 365;
+    if (spanYears > 1.35) {
+      // Multi-year archive: show evenly spaced month+year labels
+      const count = 6;
+      const out: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const ts = minTs + ((maxTs - minTs) * i) / (count - 1);
+        out.push(
+          new Date(ts)
+            .toLocaleDateString('en-US', { month: 'short', year: '2-digit' })
+            .toLowerCase()
+        );
+      }
+      return out;
+    }
+
     const monthsOut: string[] = [];
     const cursor = new Date(start.getFullYear(), start.getMonth(), 1);
-    while (cursor <= end && monthsOut.length < 13) {
+    while (cursor <= end && monthsOut.length < 12) {
       monthsOut.push(cursor.toLocaleDateString('en-US', { month: 'short' }).toLowerCase());
       cursor.setMonth(cursor.getMonth() + 1);
     }
@@ -103,10 +118,28 @@ function buildAxisLabels(posts: RealXPost[], spanDays: number): string[] {
   const out: string[] = [];
   for (let i = 0; i < count; i++) {
     const ts = minTs + ((maxTs - minTs) * i) / (count - 1);
-    const d = new Date(ts);
-    out.push(d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toLowerCase());
+    out.push(
+      new Date(ts)
+        .toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        .toLowerCase()
+    );
   }
   return out;
+}
+
+/**
+ * Safe merge ensuring `undefined` values from live enrichment never overwrite
+ * existing valid archive fields (such as `imageUrl`).
+ */
+export function mergeRealPost(base: RealXPost, patch?: Partial<RealXPost>): RealXPost {
+  if (!patch) return base;
+  const filtered: Partial<RealXPost> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v !== undefined) {
+      (filtered as Record<string, unknown>)[k] = v;
+    }
+  }
+  return { ...base, ...filtered };
 }
 
 export function realPostToMilestone(
@@ -119,8 +152,8 @@ export function realPostToMilestone(
     post.mediaType === 'article'
       ? 'article'
       : post.mediaType === 'video'
-      ? 'selfie'
-      : 'chart';
+      ? 'video'
+      : 'quote';
 
   const jumpWeight = maxViews > 0 ? clamp(0.45 + (post.views / maxViews) * 1.45, 0.45, 1.9) : 1.0;
   const hasViews = post.views > 0;
@@ -136,11 +169,13 @@ export function realPostToMilestone(
     metricSuffix: hasViews ? 'views' : 'likes',
     likes: Math.max(0, post.likes),
     retweets: Math.max(0, post.retweets),
+    replies: Math.max(0, post.replies || 0),
+    bookmarks: Math.max(0, post.bookmarks || 0),
     mediaBadge: post.mediaBadge,
     imageUrl: post.imageUrl,
     artType: post.imageUrl ? 'custom' : artFallback,
-    tiltDeg: index % 2 === 0 ? -2.0 : 1.9,
-    collageSide: index < 3 ? 'above' : 'below',
+    tiltDeg: index % 2 === 0 ? -1.8 : 1.8,
+    collageSide: index % 2 === 0 ? 'above' : 'below',
     followerJumpWeight: jumpWeight,
   };
 }
@@ -149,7 +184,6 @@ export function createProjectFromProfile(profile: ApiProfileResponse): VideoProj
   const realPosts = [...(profile.posts || [])].sort((a, b) => a.timestamp - b.timestamp);
   const endFollowers = Math.max(0, Math.round(profile.followers || 0));
 
-  // Scale the estimated starting baseline reasonably relative to the fetched window
   const spanDays = Math.max(1, profile.spanDays || 30);
   const estimatedGrowthFraction = clamp(spanDays / 520, 0.04, 0.34);
   const startFollowers =
@@ -162,16 +196,14 @@ export function createProjectFromProfile(profile: ApiProfileResponse): VideoProj
   const spanMs = Math.max(1, maxTs - minTs);
   const maxViews = Math.max(1, ...realPosts.map((p) => p.views || 0));
 
-  // Place milestones proportionally to their real timestamps (with gentle spacing so dots never stack)
   const milestones: MilestonePost[] = realPosts.map((p, idx) => {
     const rawPos = realPosts.length === 1 ? 0.5 : (p.timestamp - minTs) / spanMs;
     const evenPos = realPosts.length === 1 ? 0.5 : idx / (realPosts.length - 1);
-    // Blend real date position with even pacing so curve stays visually readable even when posts cluster
     const blended = clamp(0.055 + (rawPos * 0.55 + evenPos * 0.45) * 0.865, 0.055, 0.92);
     return realPostToMilestone(p, blended, idx, maxViews);
   });
 
-  // Ensure monotonic minimum spacing of 0.055 between consecutive dots
+  // Ensure monotonic minimum spacing so dots never stack
   for (let i = 1; i < milestones.length; i++) {
     if (milestones[i].progress - milestones[i - 1].progress < 0.055) {
       milestones[i].progress = Math.min(0.93, milestones[i - 1].progress + 0.055);
@@ -213,8 +245,9 @@ export function createProjectFromProfile(profile: ApiProfileResponse): VideoProj
 }
 
 /**
- * Parses an X Analytics CSV export (or any simple date,followers[,impressions] CSV)
- * and updates series, startFollowers, endFollowers, and optionally totalViews.
+ * Parses an X Analytics CSV export (or simple date,followers[,impressions] CSV).
+ * Handles cumulative columns, New follows - Unfollows net delta, quoted commas,
+ * and unsorted date rows.
  */
 export function parseAnalyticsCsv(csvText: string): {
   series: number[];
@@ -222,6 +255,7 @@ export function parseAnalyticsCsv(csvText: string): {
   endFollowers: number;
   totalViews?: number;
   rowCount: number;
+  dateRangeLabel?: string;
 } | null {
   const lines = csvText
     .split(/\r?\n/)
@@ -236,7 +270,12 @@ export function parseAnalyticsCsv(csvText: string): {
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
       if (ch === '"') {
-        inQuotes = !inQuotes;
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
       } else if (ch === ',' && !inQuotes) {
         out.push(cur.trim());
         cur = '';
@@ -249,55 +288,88 @@ export function parseAnalyticsCsv(csvText: string): {
   };
 
   const headers = splitRow(lines[0]).map((h) => h.toLowerCase());
-  const followerCol = headers.findIndex((h) =>
-    ['followers', 'follower count', 'total followers', 'new follows', 'follows'].some((k) =>
-      h.includes(k)
-    )
+  const dateCol = headers.findIndex((h) => ['date', 'day', 'time', 'month'].some((k) => h.includes(k)));
+  const totalFollowerCol = headers.findIndex((h) =>
+    ['followers', 'follower count', 'total followers'].some((k) => h.includes(k))
   );
+  const newFollowCol = headers.findIndex((h) =>
+    ['new follows', 'follows gained', 'new followers'].some((k) => h.includes(k))
+  );
+  const unfollowCol = headers.findIndex((h) => h.includes('unfollow'));
   const impCol = headers.findIndex((h) => ['impressions', 'views'].some((k) => h.includes(k)));
 
-  const values: number[] = [];
-  let sumViews = 0;
-  const isDeltaColumn = followerCol >= 0 && headers[followerCol].includes('new');
+  const useDelta = totalFollowerCol < 0 && newFollowCol >= 0;
 
+  interface ParsedRow {
+    ts: number;
+    val: number;
+    views: number;
+  }
+
+  const rows: ParsedRow[] = [];
   for (let i = 1; i < lines.length; i++) {
     const cols = splitRow(lines[i]);
-    if (followerCol >= 0) {
-      const num = Number((cols[followerCol] || '').replace(/[^\d.-]/g, ''));
-      if (Number.isFinite(num)) values.push(num);
+    const parsedTs = dateCol >= 0 ? Date.parse(cols[dateCol] || '') : NaN;
+    const viewsRaw = impCol >= 0 ? Number((cols[impCol] || '').replace(/[^\d.-]/g, '')) : 0;
+    const views = Number.isFinite(viewsRaw) && viewsRaw > 0 ? viewsRaw : 0;
+
+    let val = NaN;
+    if (totalFollowerCol >= 0) {
+      val = Number((cols[totalFollowerCol] || '').replace(/[^\d.-]/g, ''));
+    } else if (useDelta) {
+      const gained = Number((cols[newFollowCol] || '').replace(/[^\d.-]/g, '')) || 0;
+      const lost = unfollowCol >= 0 ? Number((cols[unfollowCol] || '').replace(/[^\d.-]/g, '')) || 0 : 0;
+      val = gained - lost;
     } else if (cols.length >= 2) {
-      const num = Number((cols[1] || '').replace(/[^\d.-]/g, ''));
-      if (Number.isFinite(num)) values.push(num);
+      val = Number((cols[1] || '').replace(/[^\d.-]/g, ''));
     }
-    if (impCol >= 0) {
-      const imp = Number((cols[impCol] || '').replace(/[^\d.-]/g, ''));
-      if (Number.isFinite(imp) && imp > 0) sumViews += imp;
+
+    if (Number.isFinite(val)) {
+      rows.push({
+        ts: Number.isFinite(parsedTs) ? parsedTs : i,
+        val,
+        views,
+      });
     }
   }
 
-  if (values.length < 2) return null;
+  if (rows.length < 2) return null;
 
-  let cumulative = values;
-  if (isDeltaColumn) {
+  // Sort chronologically if valid date timestamps exist
+  const hasRealDates = rows.every((r) => r.ts > 100_000_000);
+  if (hasRealDates) {
+    rows.sort((a, b) => a.ts - b.ts);
+  }
+
+  const sumViews = rows.reduce((acc, r) => acc + r.views, 0);
+  let cumulative = rows.map((r) => r.val);
+  if (useDelta) {
     let acc = 0;
-    cumulative = values.map((v) => {
+    cumulative = cumulative.map((v) => {
       acc += v;
       return acc;
     });
-  }
-
-  if (cumulative[0] > cumulative[cumulative.length - 1] * 1.15) {
+  } else if (!hasRealDates && cumulative[0] > cumulative[cumulative.length - 1] * 1.15) {
     cumulative = [...cumulative].reverse();
   }
 
+  const minVal = Math.min(...cumulative);
+  const maxVal = Math.max(...cumulative);
   const startFollowers = Math.max(0, Math.round(cumulative[0]));
   const endFollowers = Math.max(startFollowers + 1, Math.round(cumulative[cumulative.length - 1]));
-  const span = endFollowers - startFollowers || 1;
-  const series = cumulative.map((v) => clamp((v - startFollowers) / span, 0, 1));
+  const span = Math.max(1, maxVal - minVal);
+  const series = cumulative.map((v) => clamp((v - minVal) / span, 0, 1));
 
   const resampled: number[] = [];
   for (let i = 0; i < 160; i++) {
     resampled.push(sampleSeriesAt(series, i / 159));
+  }
+
+  let dateRangeLabel: string | undefined;
+  if (hasRealDates) {
+    const startD = new Date(rows[0].ts);
+    const endD = new Date(rows[rows.length - 1].ts);
+    dateRangeLabel = `${startD.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${endD.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
   }
 
   return {
@@ -305,6 +377,7 @@ export function parseAnalyticsCsv(csvText: string): {
     startFollowers,
     endFollowers,
     totalViews: sumViews > 0 ? Math.round(sumViews) : undefined,
-    rowCount: values.length,
+    rowCount: rows.length,
+    dateRangeLabel,
   };
 }
