@@ -76,13 +76,39 @@ export function createCorsOptions() {
   const allowedSet = new Set(getAllowedOrigins());
   return {
     origin(origin, callback) {
-      // Allow same-origin / curl / server-to-server requests with no Origin header
       if (!origin || allowedSet.has(origin)) {
         return callback(null, true);
       }
       return callback(null, false);
     },
     methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+  };
+}
+
+/**
+ * Request-aware CORS delegate allowing explicit allowlist origins plus same-host
+ * requests on Vercel preview/production/custom domains while blocking cross-site origins.
+ */
+export function createCorsOptionsDelegate() {
+  const allowedSet = new Set(getAllowedOrigins());
+  return (req, callback) => {
+    const origin = req.headers.origin;
+    if (!origin || allowedSet.has(origin)) {
+      return callback(null, { origin: true, methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] });
+    }
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      if (reqHost && originHost === reqHost) {
+        return callback(null, { origin: true, methods: ['GET', 'POST', 'DELETE', 'OPTIONS'] });
+      }
+    } catch {
+      // Invalid Origin header
+    }
+    return callback(null, { origin: false });
   };
 }
 

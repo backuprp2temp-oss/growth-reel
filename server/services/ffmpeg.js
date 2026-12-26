@@ -14,6 +14,10 @@ const sessions = new Map();
 
 export function checkFfmpeg() {
   return new Promise((resolve) => {
+    if (process.env.VERCEL) {
+      ffmpegAvailable = false;
+      return resolve(false);
+    }
     if (ffmpegAvailable !== null) return resolve(ffmpegAvailable);
     execFile('ffmpeg', ['-version'], { timeout: 4000 }, (err) => {
       ffmpegAvailable = !err;

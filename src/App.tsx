@@ -184,55 +184,85 @@ export default function App() {
     setQuickHandle(cleaned);
 
     try {
-      await new Promise<void>((resolve, reject) => {
-        const es = new EventSource(`/api/profile/${encodeURIComponent(cleaned)}/stream`);
-        activeEsRef.current = es;
-        let finished = false;
+      let apiProfile: ApiProfileResponse | null = null;
+      let streamFailedWithoutServerMsg = false;
 
-        es.addEventListener('progress', (ev) => {
-          if (myToken !== scanTokenRef.current) return;
-          try {
-            const p = JSON.parse((ev as MessageEvent).data);
-            if (p?.message) setLoadingMessage(String(p.message));
-            if (typeof p?.percent === 'number' && Number.isFinite(p.percent)) {
-              setLoadingProgress((prev) => Math.max(prev, Math.min(100, p.percent)));
-            }
-          } catch {}
-        });
+      try {
+        apiProfile = await new Promise<ApiProfileResponse>((resolve, reject) => {
+          const es = new EventSource(`/api/profile/${encodeURIComponent(cleaned)}/stream`);
+          activeEsRef.current = es;
+          let finished = false;
 
-        es.addEventListener('result', (ev) => {
-          if (myToken !== scanTokenRef.current) return;
-          finished = true;
-          es.close();
-          activeEsRef.current = null;
-          try {
-            setLoadingProgress(100);
-            const apiProfile = JSON.parse((ev as MessageEvent).data) as ApiProfileResponse;
-            const nextProj = createProjectFromProfile(apiProfile);
-            history.reset(nextProj);
-            setSelectedMilestoneId(null);
-            resolve();
-          } catch {
-            reject(new Error(`Invalid response received for @${cleaned}.`));
-          }
-        });
-
-        es.addEventListener('error', (ev) => {
-          if (finished || myToken !== scanTokenRef.current) return;
-          finished = true;
-          es.close();
-          activeEsRef.current = null;
-          const dataStr = (ev as MessageEvent)?.data;
-          if (dataStr) {
+          es.addEventListener('progress', (ev) => {
+            if (myToken !== scanTokenRef.current) return;
             try {
-              const errObj = JSON.parse(dataStr);
-              reject(new Error(errObj?.error || `Could not load live X data for @${cleaned}.`));
-              return;
+              const p = JSON.parse((ev as MessageEvent).data);
+              if (p?.message) setLoadingMessage(String(p.message));
+              if (typeof p?.percent === 'number' && Number.isFinite(p.percent)) {
+                setLoadingProgress((prev) => Math.max(prev, Math.min(100, p.percent)));
+              }
             } catch {}
-          }
-          reject(new Error(`Lost connection while scanning @${cleaned}. Please retry.`));
+          });
+
+          es.addEventListener('result', (ev) => {
+            if (myToken !== scanTokenRef.current) return;
+            finished = true;
+            es.close();
+            activeEsRef.current = null;
+            try {
+              setLoadingProgress(100);
+              resolve(JSON.parse((ev as MessageEvent).data) as ApiProfileResponse);
+            } catch {
+              reject(new Error(`Invalid response received for @${cleaned}.`));
+            }
+          });
+
+          es.addEventListener('error', (ev) => {
+            if (finished || myToken !== scanTokenRef.current) return;
+            finished = true;
+            es.close();
+            activeEsRef.current = null;
+            const dataStr = (ev as MessageEvent)?.data;
+            if (dataStr) {
+              try {
+                const errObj = JSON.parse(dataStr);
+                reject(new Error(errObj?.error || `Could not load live X data for @${cleaned}.`));
+                return;
+              } catch {}
+            }
+            streamFailedWithoutServerMsg = true;
+            reject(new Error('SSE_DISCONNECTED'));
+          });
         });
-      });
+      } catch (streamErr) {
+        if (myToken !== scanTokenRef.current) return;
+        if (!streamFailedWithoutServerMsg) throw streamErr;
+
+        // Graceful fallback to standard JSON endpoint if a proxy/CDN buffers or drops SSE
+        setLoadingMessage(`Fetching @${cleaned} via standard API…`);
+        const res = await fetch(`/api/profile/${encodeURIComponent(cleaned)}`);
+        const text = await res.text();
+        let json: Record<string, unknown> | null = null;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = null;
+        }
+        if (!res.ok || !json) {
+          throw new Error(
+            (json?.error as string) ||
+              `Live API returned HTTP ${res.status} for @${cleaned}. Please retry.`
+          );
+        }
+        setLoadingProgress(100);
+        apiProfile = json as unknown as ApiProfileResponse;
+      }
+
+      if (apiProfile && myToken === scanTokenRef.current) {
+        const nextProj = createProjectFromProfile(apiProfile);
+        history.reset(nextProj);
+        setSelectedMilestoneId(null);
+      }
     } catch (err) {
       if (myToken === scanTokenRef.current) {
         setError(err instanceof Error ? err.message : `Could not fetch @${cleaned}. Please retry.`);
@@ -320,6 +350,7 @@ export default function App() {
         loadingProgress={loadingProgress}
         loadingMessage={loadingMessage}
         error={error}
+        serverHasFfmpeg={serverHasFfmpeg}
       />
     );
   }

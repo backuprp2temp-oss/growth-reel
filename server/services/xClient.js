@@ -330,8 +330,8 @@ export async function scanAccountProfile(handle, forceRefresh, onProgress) {
   let cursor = mediaPage1.json?.cursor?.bottom || null;
   let pagesFetched = 1;
   let hitUpstreamCeiling = false;
-  const MAX_PAGES = 18;
-  const TIME_BUDGET_MS = 45000;
+  const MAX_PAGES = process.env.VERCEL ? 12 : 18;
+  const TIME_BUDGET_MS = process.env.VERCEL ? 28000 : 45000;
 
   while (cursor && pagesFetched < MAX_PAGES && Date.now() - startFetchMs < TIME_BUDGET_MS) {
     if (oldestSeenMs <= oneYearAgoMs) break;

@@ -206,7 +206,7 @@ async function exportFallbackMediaRecorder(options: {
   emit: (p: ExportProgress, force?: boolean) => void;
   abortSignal?: AbortSignal;
 }): Promise<{ blob: Blob; filename: string }> {
-  const { data, config, emit, abortSignal } = options;
+  const { data, config, format, emit, abortSignal } = options;
   const { width, height } = getDimensions(config);
   const fps = config.fps || 30;
   const plan = buildTimelinePlan(data, config);
@@ -240,10 +240,24 @@ async function exportFallbackMediaRecorder(options: {
     if (aStream) tracks.push(...aStream.getAudioTracks());
   }
 
-  const mimeType =
-    ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) =>
-      typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)
-    ) || 'video/webm';
+  const mp4Candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
+    'video/mp4',
+  ];
+  const webmCandidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
+
+  const supports = (m: string) =>
+    typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m);
+
+  const nativeMp4 = format === 'mp4' ? mp4Candidates.find(supports) : undefined;
+  const webmType = webmCandidates.find(supports);
+  const mimeType = nativeMp4 || webmType || 'video/webm';
+  const ext: 'mp4' | 'webm' = nativeMp4 ? 'mp4' : 'webm';
 
   const recorder = new MediaRecorder(new MediaStream(tracks), {
     mimeType,
@@ -308,8 +322,8 @@ async function exportFallbackMediaRecorder(options: {
   const recordedBlob = await stopped;
   audioEngine.dispose();
 
-  emit({ phase: 'done', progress: 1, message: 'WebM ready!' }, true);
-  return { blob: recordedBlob, filename: `${safeBase}.webm` };
+  emit({ phase: 'done', progress: 1, message: `${ext.toUpperCase()} ready!` }, true);
+  return { blob: recordedBlob, filename: `${safeBase}.${ext}` };
 }
 
 export async function exportGrowthVideo(options: {

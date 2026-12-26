@@ -24,6 +24,7 @@ interface HeroSearchProps {
   loadingProgress?: number;
   loadingMessage?: string | null;
   error: string | null;
+  serverHasFfmpeg?: boolean;
 }
 
 const SAMPLE_HANDLES = ['levelsio', 'vercel', 'rauchg', 'openai'];
@@ -39,6 +40,7 @@ export function HeroSearch({
   loadingProgress = 0,
   loadingMessage,
   error,
+  serverHasFfmpeg = false,
 }: HeroSearchProps) {
   const [input, setInput] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -177,7 +179,7 @@ export function HeroSearch({
             </button>
           )}
           <span className="hidden rounded-lg border border-white/10 bg-[#111316] px-3 py-1.5 text-xs font-medium text-zinc-400 sm:inline">
-            1080p60 MP4 · Local FFmpeg Ready
+            {serverHasFfmpeg ? '1080p60 MP4 · FFmpeg Ready' : '1080p60 Studio · Browser Export'}
           </span>
         </div>
       </header>

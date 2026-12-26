@@ -72,8 +72,19 @@ export function VideoStage({
   const [audioBlockedHint, setAudioBlockedHint] = useState(false);
   const [exportState, setExportState] = useState<ExportProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const browserSupportsMp4 = useMemo(() => {
+    if (typeof MediaRecorder === 'undefined') return false;
+    return [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4;codecs=avc1.4D401F,mp4a.40.2',
+      'video/mp4',
+    ].some((m) => MediaRecorder.isTypeSupported(m));
+  }, []);
   const [exportFormat, setExportFormat] = useState<'mp4' | 'webm'>('mp4');
   const [showExportMenu, setShowExportMenu] = useState(false);
+
+  const effectiveExportLabel =
+    exportFormat === 'mp4' && !serverHasFfmpeg && !browserSupportsMp4 ? 'WEBM' : exportFormat.toUpperCase();
   const [coverBusy, setCoverBusy] = useState(false);
   const [hoveredPinId, setHoveredPinId] = useState<string | null>(null);
 
@@ -591,7 +602,7 @@ export function VideoStage({
                 className="studio-focus inline-flex h-8 items-center gap-1.5 rounded-l-lg bg-white px-3.5 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
-                Export {config.resolution} {exportFormat.toUpperCase()}
+                Export {config.resolution} {effectiveExportLabel}
               </button>
               <button
                 type="button"
@@ -627,7 +638,9 @@ export function VideoStage({
                   </div>
                   {!serverHasFfmpeg && exportFormat === 'mp4' && (
                     <p className="mb-2 px-1 text-[11px] text-amber-300">
-                      FFmpeg not detected — falls back to WebM recording.
+                      {browserSupportsMp4
+                        ? 'Using browser MP4 recording (run locally with FFmpeg for crispest H.264).'
+                        : 'Browser records WebM on serverless hosting (run locally with FFmpeg for MP4).'}
                     </p>
                   )}
                   <div className="border-t border-white/10 pt-2">
